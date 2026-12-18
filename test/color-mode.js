@@ -141,3 +141,115 @@ describe('[color-mode] label color output via Node API', () => {
     assert.doesNotMatch(stdout.value, ANSI_CSI)
   })
 })
+
+describe('[color-mode] label color output with aggregateOutput', () => {
+  before(() => process.chdir('test-workspace'))
+  after(() => process.chdir('..'))
+
+  test('auto mode preserves TTY and color depth from the destination stream', async () => {
+    const depth1 = new TtyBufferStream(1)
+    await nodeApi('test-task:echo hello', {
+      stdout: depth1,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+      colorMode: 'auto',
+    })
+    assert.doesNotMatch(depth1.value, ANSI_CSI)
+
+    const depth4 = new TtyBufferStream(4)
+    await nodeApi('test-task:echo hello', {
+      stdout: depth4,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+      colorMode: 'auto',
+    })
+    assert.match(depth4.value, ANSI_CSI)
+    assert.doesNotMatch(depth4.value, ANSI_TRUECOLOR)
+    assert.doesNotMatch(depth4.value, ANSI_256_COLOR)
+
+    const tasks = Array.from({ length: 15 }, (_, i) => `test-task:echo agg-color-task-${i}`)
+    const depth24 = new TtyBufferStream(24)
+    await nodeApi(tasks, {
+      stdout: depth24,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+      colorMode: 'auto',
+    })
+    const colors = new Set(depth24.value.match(ANSI_COLOR))
+    colors.delete(`${ESC}[39m`)
+    assert.equal(colors.size, supportsHexColors ? 15 : 14)
+    if (supportsHexColors) {
+      assert.match(depth24.value, ANSI_TRUECOLOR)
+    } else {
+      assert.doesNotMatch(depth24.value, ANSI_TRUECOLOR)
+    }
+  })
+
+  test('explicit colorMode overrides apply to aggregated TTY stdout', async () => {
+    const noneOut = new TtyBufferStream(24)
+    await nodeApi('test-task:echo hello', {
+      stdout: noneOut,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+      colorMode: 'none',
+    })
+    assert.doesNotMatch(noneOut.value, ANSI_CSI)
+
+    const forced16 = new TtyBufferStream(1)
+    await nodeApi('test-task:echo hello', {
+      stdout: forced16,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+      colorMode: '16',
+    })
+    assert.match(forced16.value, ANSI_CSI)
+    assert.doesNotMatch(forced16.value, ANSI_TRUECOLOR)
+  })
+
+  test('TTY stream without getColorDepth still colors aggregated labels', async () => {
+    const stdout = /** @type {InstanceType<typeof BufferStream> & { isTTY?: boolean }} */ (new BufferStream())
+    stdout.isTTY = true
+    await nodeApi('test-task:echo hello', {
+      stdout,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+    })
+    assert.match(stdout.value, ANSI_CSI)
+  })
+
+  test('non-TTY stdout remains uncolored with aggregateOutput even when colorMode is 256', async () => {
+    const stdout = new BufferStream()
+    await nodeApi('test-task:echo hello', {
+      stdout,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+      colorMode: '256',
+    })
+    assert.doesNotMatch(stdout.value, ANSI_CSI)
+  })
+
+  test('null stdout with aggregateOutput completes without error', async () => {
+    const results = await nodeApi('test-task:echo hello', {
+      stdout: null,
+      parallel: true,
+      silent: true,
+      printLabel: true,
+      aggregateOutput: true,
+    })
+    assert.deepStrictEqual(results, [{ name: 'test-task:echo hello', code: 0 }])
+  })
+})
